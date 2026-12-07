@@ -24,10 +24,27 @@ function fishPixelFor(count) {
 // 업데이트 목표 (진행 막대)
 // 기능을 실제로 공개하면 released를 true로 바꾸세요 → 다음 목표로 넘어가요
 const MILESTONES = [
-  { goal: 10, icon: "🍞", name: "밥 주기", released: false },
+  { goal: 10, icon: "🍞", name: "밥 주기", released: true },
   { goal: 30, icon: "🎩", name: "꾸미기 아이템", released: false },
   { goal: 50, icon: "🦈", name: "새 물고기 종류", released: false },
 ];
+
+// 🍞 밥 주기
+const FEEDS_PER_DAY = 3;         // 기기당 하루 밥 주기 횟수 (서버에서도 똑같이 검사)
+const PELLETS = 5;               // 한 번에 뿌리는 먹이 알갱이 수
+// 먹은 횟수에 따라 자라는 단계 (단계마다 픽셀 1칸씩 커짐)
+const GROW_STAGES = [0, 10, 30, 70];
+
+function stageOf(meals) {
+  let s = 0;
+  GROW_STAGES.forEach((need, i) => { if ((meals || 0) >= need) s = i; });
+  return s;
+}
+
+// 물고기마다 크기가 다름 (기본 크기 + 자란 단계)
+function pOf(data) {
+  return FISH_P + stageOf(data.meals);
+}
 
 // 색 팔레트 (DB에는 0~7 번호로 저장)
 const COLORS = [
@@ -271,9 +288,9 @@ function drawLabel(text, cx, top, mine) {
 
 // 말풍선: 이름 + 한마디, 물고기를 따라다님
 function drawBubble(s) {
-  const { w, h } = fishSize(s.data.shape, FISH_P);
+  const { w, h } = fishSize(s.data.shape, pOf(s.data));
   const mine = s.data.id === myFishId;
-  const name = (mine ? "⭐ " : "") + s.data.name;
+  const name = (mine ? "⭐ " : "") + s.data.name + (s.data.meals > 0 ? ` · 🍞${s.data.meals}` : "");
   const msg = s.data.message || "…(말없이 헤엄치는 중)";
 
   tx.textAlign = "left";
@@ -331,7 +348,7 @@ function drawBubble(s) {
 }
 
 function updateSwimmer(s) {
-  const { w, h } = fishSize(s.data.shape, FISH_P);
+  const { w, h } = fishSize(s.data.shape, pOf(s.data));
   if (s.entering) {
     s.y += 2.2;
     if (s.y >= s.baseY) {
@@ -345,11 +362,126 @@ function updateSwimmer(s) {
     return;
   }
   s.baseY = Math.min(s.baseY, SAND_Y - h - 8);
+  const chasing = chasePellet(s, w, h);
+  if (!chasing && s.returnY != null) {
+    s.baseY += (s.returnY - s.baseY) * 0.01;
+    if (Math.abs(s.returnY - s.baseY) < 1) s.returnY = null;
+  }
   s.x += s.vx;
   if (s.x < 6) { s.x = 6; s.vx = Math.abs(s.vx); }
   if (s.x > W - w - 6) { s.x = W - w - 6; s.vx = -Math.abs(s.vx); }
-  if (Math.random() < 0.002) s.vx = -s.vx;
-  s.y = s.baseY + Math.sin(frame / 40 + s.phase) * 4;
+  if (!chasing && Math.random() < 0.002) s.vx = -s.vx;
+  s.y = s.baseY + Math.sin(frame / 40 + s.phase) * (chasing ? 1 : 4);
+}
+
+// ---------- 🍞 먹이 ----------
+let pellets = [];          // 떨어지는 먹이 알갱이
+let feedEaten = [];        // 이번에 먹은 물고기 id (알갱이마다 하나)
+let feeding = false;       // 뿌린 먹이를 먹는 중
+let feedsLeft = null;      // 오늘 남은 밥 주기 횟수 (null = 아직 모름)
+let feedTimer = null;
+let feedGrewName = null;   // 이번 밥으로 한 단계 자란 물고기 이름
+
+// 가까운 먹이가 있으면 쫓아가기. 쫓는 중이면 true
+function chasePellet(s, w, h) {
+  if (!pellets.length) {
+    if (s.chase) { // 먹이가 없어지면 원래 속도로, 원래 깊이로 천천히 흩어지기
+      s.chase = false;
+      s.vx = Math.sign(s.vx || 1) * (Math.random() * 0.45 + 0.25);
+      s.returnY = 24 + Math.random() * (SAND_Y - h - 16 - 24);
+    }
+    return false;
+  }
+  const mouthY = s.y + h / 2;
+  // 내 물고기는 먼저 알아채고, 멀리서도, 더 빨리 쫓아감
+  const mine = s.data.id === myFishId;
+  let best = null, bestD = mine ? 999 : 150;
+  for (const p of pellets) {
+    if (p.eaten || p.gone || frame - p.born < (mine ? 20 : 60)) continue;
+    if (p.reserved && !mine) continue; // 내 물고기 몫은 다른 물고기가 못 먹음
+    const d = Math.hypot(p.x - (s.x + w / 2), p.y - mouthY);
+    if (d < bestD) { best = p; bestD = d; }
+  }
+  if (!best) return false;
+  s.chase = true;
+
+  // 냠!
+  // 먹이가 물고기 몸에 닿으면 냠 (모래 위 먹이는 바닥 쪽으로 입을 내밀어 먹기)
+  const reachY = best.landed ? h / 2 + 12 : h / 2 + 2;
+  if (best.x > s.x - 3 && best.x < s.x + w + 3 && Math.abs(best.y - mouthY) < reachY) {
+    best.eaten = true;
+    eatPellet(s, best);
+    return true;
+  }
+  const dx = best.x - (s.x + w / 2);
+  const dy = best.y - mouthY;
+  s.vx = Math.abs(dx) < 2 ? s.vx * 0.9 : Math.sign(dx) * Math.min(mine ? 1.3 : 1, 0.35 + Math.abs(dx) / 60);
+  const climb = mine ? 1.1 : 0.7;
+  s.baseY += Math.max(-climb, Math.min(climb, dy * 0.05));
+  s.baseY = Math.max(16, Math.min(s.baseY, SAND_Y - h - 8));
+  return true;
+}
+
+function eatPellet(s, p) {
+  const before = stageOf(s.data.meals);
+  s.data.meals = (s.data.meals || 0) + 1; // 화면에서 먼저 키우기 (서버가 나중에 확정)
+  feedEaten.push(s.data.id);
+  for (let i = 0; i < 3; i++) {
+    bubbles.push({ x: p.x + (Math.random() - 0.5) * 6, y: p.y, s: Math.random() * 0.5 + 0.4 });
+  }
+  if (bubbles.length > 40) bubbles.splice(0, bubbles.length - 40);
+  if (stageOf(s.data.meals) > before) {
+    s.grewAt = frame;
+    feedGrewName = s.data.name;
+    showToast(`🎉 '${s.data.name}'가 한 단계 자랐어요!`);
+  }
+  if (s.data.id === myFishId && myFish) myFish.meals = s.data.meals;
+}
+
+function updatePellets() {
+  for (const p of pellets) {
+    if (p.eaten || p.gone) continue;
+    if (p.y < SAND_Y - 3) {
+      p.y += p.vy;
+      p.x += Math.sin((frame + p.phase) / 18) * 0.15;
+    } else if (!p.landed) {
+      p.landed = frame;
+    } else if (frame - p.landed > 240) {
+      p.gone = true; // 모래 위에서 4초 지나면 녹아 없어짐
+    }
+  }
+  if (feeding && pellets.every((p) => p.eaten || p.gone)) finishFeed();
+}
+
+function drawPellets() {
+  for (const p of pellets) {
+    if (p.eaten || p.gone) continue;
+    const x = Math.round(p.x), y = Math.round(p.y);
+    tx.fillStyle = "#5c3518";
+    tx.fillRect(x - 3, y - 3, 6, 6);
+    tx.fillStyle = "#d39a5a";
+    tx.fillRect(x - 2, y - 2, 4, 4);
+    tx.fillStyle = "#f3cf98";
+    tx.fillRect(x - 2, y - 2, 2, 2);
+  }
+}
+
+function dropPellets() {
+  // 내 물고기가 있으면 내 물고기 바로 위에, 없으면 아무 물고기 쪽에 뿌리기
+  const live = swimmers.filter((s) => !s.entering);
+  const mine = live.find((s) => s.data.id === myFishId);
+  const target = mine || (live.length ? live[Math.floor(Math.random() * live.length)] : null);
+  const cx = target
+    ? Math.max(40, Math.min(W - 40, target.x + fishSize(target.data.shape, pOf(target.data)).w / 2))
+    : W / 2;
+  pellets = Array.from({ length: PELLETS }, (_, i) => ({
+    x: cx + (i - (PELLETS - 1) / 2) * (mine ? 6 : 9) + (Math.random() - 0.5) * 4,
+    y: 12 - Math.random() * 10,
+    vy: Math.random() * 0.12 + 0.28,
+    phase: Math.random() * 100,
+    born: frame,
+    reserved: !!mine && i >= 1 && i <= 3, // 가운데 3개는 내 물고기 몫, 양 끝 2개는 아무나
+  }));
 }
 
 function updateCamera() {
@@ -365,7 +497,7 @@ function updateCamera() {
   else if (t < ZOOM_IN + ZOOM_HOLD + ZOOM_OUT) k = 1 - ease((t - ZOOM_IN - ZOOM_HOLD) / ZOOM_OUT);
   else { cam.target = null; cam.z = 1; cam.left = 0; cam.top = 0; return; }
 
-  const { w, h } = fishSize(cam.target.data.shape, FISH_P);
+  const { w, h } = fishSize(cam.target.data.shape, pOf(cam.target.data));
   const z = 1 + (ZOOM - 1) * k;
   const vw = W / z, vh = H / z;
   const cx = cam.target.x + w / 2, cy = cam.target.y + h / 2 - 10;
@@ -376,12 +508,27 @@ function updateCamera() {
   cam.top = Math.round(Math.min(Math.max(cy - vh / 2, 0), H - vh) * px) / px;
 }
 
+// 한 단계 자랐을 때 반짝반짝
+function drawSparkle(s) {
+  const { w, h } = fishSize(s.data.shape, pOf(s.data));
+  const t = frame - s.grewAt;
+  tx.fillStyle = t % 20 < 10 ? "#facc15" : "#fff7c2";
+  [[-6, -4], [w + 3, 2], [w / 2, -9], [-3, h + 2], [w + 1, h - 2]].forEach(([dx, dy], i) => {
+    if ((t + i * 7) % 30 < 18) {
+      const x = Math.round(s.x + dx), y = Math.round(s.y + dy);
+      tx.fillRect(x, y - 2, 2, 6);
+      tx.fillRect(x - 2, y, 6, 2);
+    }
+  });
+}
+
 function drawTank() {
   updateCamera();
   tx.save();
   tx.scale(cam.z, cam.z);
   tx.translate(-cam.left, -cam.top);
   drawTankBackground();
+  updatePellets();
 
   // 내 물고기는 다른 물고기에 가려지지 않게 맨 나중에(맨 앞에) 그리기
   const order = [...swimmers].sort((p, q) => (p.data.id === myFishId) - (q.data.id === myFishId));
@@ -389,13 +536,15 @@ function drawTank() {
     updateSwimmer(s);
     const dir = s.vx > 0 ? 1 : -1;
     const wiggle = Math.floor((frame + s.phase * 10) / 12) % 2 === 0;
-    drawFish(tx, s.data, s.x, s.y, FISH_P, dir, wiggle);
+    drawFish(tx, s.data, s.x, s.y, pOf(s.data), dir, wiggle);
+    if (s.grewAt && frame - s.grewAt < 90) drawSparkle(s);
   }
+  drawPellets(); // 먹이는 물고기 앞에 보이게
 
   // 이름표: 내 물고기는 항상 (말풍선이 떠 있을 때는 말풍선이 대신)
   const bubbleOn = selected && frame < selectedUntil && swimmers.includes(selected);
   for (const s of swimmers) {
-    const { w } = fishSize(s.data.shape, FISH_P);
+    const { w } = fishSize(s.data.shape, pOf(s.data));
     if (s.data.id === myFishId && !(bubbleOn && s === selected && frame >= selectedAt)) {
       drawLabel(`⭐ ${s.data.name}`, s.x + w / 2, s.y, true);
     }
@@ -438,7 +587,7 @@ function loop() {
 
 // ---------- 어항에 물고기 넣기 ----------
 function makeSwimmer(data, entering) {
-  const { w, h } = fishSize(data.shape, FISH_P);
+  const { w, h } = fishSize(data.shape, pOf(data));
   const baseY = 24 + Math.random() * (SAND_Y - h - 16 - 24); // 수면 아래 ~ 모래 위 사이 어디든
   const speed = (Math.random() * 0.45 + 0.25) * (Math.random() < 0.5 ? -1 : 1);
   return {
@@ -500,13 +649,18 @@ async function loadFish() {
     return;
   }
 
-  const [listRes, countRes] = await Promise.all([
-    db.from("fish")
-      .select("id, name, message, shape, body_color, fin_color, pattern, updated_at")
-      .order("updated_at", { ascending: false })
-      .limit(SHOW_LIMIT),
+  if (feeding) return; // 먹는 중에는 새로 불러오지 않기 (화면에서 먼저 키운 크기가 되돌아가지 않게)
+
+  const listQuery = (cols) =>
+    db.from("fish").select(cols).order("updated_at", { ascending: false }).limit(SHOW_LIMIT);
+  const BASE_COLS = "id, name, message, shape, body_color, fin_color, pattern, updated_at";
+
+  let [listRes, countRes] = await Promise.all([
+    listQuery(BASE_COLS + ", meals"),
     db.from("fish").select("id", { count: "exact", head: true }),
   ]);
+  // 밥 주기 SQL을 아직 실행하지 않았으면 meals 없이 불러오기
+  if (listRes.error) listRes = await listQuery(BASE_COLS);
 
   if (listRes.error) {
     console.error(listRes.error);
@@ -561,7 +715,7 @@ tank.addEventListener("click", (e) => {
 
   for (let i = swimmers.length - 1; i >= 0; i--) {
     const s = swimmers[i];
-    const { w, h } = fishSize(s.data.shape, FISH_P);
+    const { w, h } = fishSize(s.data.shape, pOf(s.data));
     if (mx > s.x - 6 && mx < s.x + w + 6 && my > s.y - 6 && my < s.y + h + 6) {
       selected = s;
       selectedAt = frame;
@@ -598,6 +752,83 @@ function updateGoal(total) {
     : "";
   $("goalNext").hidden = later.length === 0;
   box.hidden = false;
+}
+
+// ---------- 🍞 밥 주기 ----------
+const feedBtn = $("feedBtn");
+const feedLeftEl = $("feedLeft");
+
+function updateFeedButton() {
+  const row = $("feedRow");
+  if (feedsLeft === null) { row.hidden = true; return; }
+  row.hidden = false;
+  feedBtn.disabled = feeding || feedsLeft <= 0;
+  feedBtn.textContent = feeding ? "🍞 냠냠 먹는 중…" : feedsLeft > 0 ? "🍞 밥 뿌리기" : "🍞 오늘 밥은 다 줬어요";
+  feedLeftEl.textContent = feedsLeft > 0 ? `오늘 ${feedsLeft}번 남음` : "내일 또 줄 수 있어요";
+}
+
+async function loadFeedsLeft() {
+  if (!db) return;
+  const { data, error } = await db.rpc("fish_feed_left", { p_player_id: getPlayerId() });
+  if (error) { console.error(error); return; } // SQL 실행 전이면 버튼 숨김
+  feedsLeft = typeof data === "number" ? data : FEEDS_PER_DAY;
+  updateFeedButton();
+}
+
+feedBtn.addEventListener("click", () => {
+  if (feeding || !(feedsLeft > 0) || !swimmers.length) return;
+  feeding = true;
+  feedEaten = [];
+  feedGrewName = null;
+  dropPellets();
+  updateFeedButton();
+  clearTimeout(feedTimer);
+  feedTimer = setTimeout(finishFeed, 20000); // 혹시 모를 경우를 대비한 안전장치
+  document.querySelector(".tank-wrap").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+
+async function finishFeed() {
+  if (!feeding) return;
+  clearTimeout(feedTimer);
+  const eaten = feedEaten.slice(0, PELLETS);
+  pellets = [];
+  feedEaten = [];
+
+  const { data, error } = await db.rpc("feed_fish", {
+    p_player_id: getPlayerId(),
+    p_fish_ids: eaten.map(String),
+  });
+  feeding = false;
+
+  if (error) {
+    console.error(error);
+    const msg = /[가-힣]/.test(error.message || "") ? error.message : "밥을 주지 못했어요. 다시 시도해주세요 😢";
+    showToast(msg);
+    await loadFeedsLeft();
+    await loadFish();
+    return;
+  }
+
+  // 서버에 저장된 먹은 횟수로 맞추기
+  const rows = Array.isArray(data) ? data : [];
+  if (rows.length) feedsLeft = rows[0].left_today;
+  for (const r of rows) {
+    if (r.fish_id == null) continue;
+    const s = swimmers.find((x) => String(x.data.id) === r.fish_id);
+    if (s) s.data.meals = r.meals;
+    if (myFish && String(myFish.id) === r.fish_id) myFish.meals = r.meals;
+  }
+  updateFeedButton();
+
+  const ate = new Set(eaten).size;
+  const myAte = eaten.filter((id) => id === myFishId).length;
+  if (feedGrewName) showToast(`🎉 '${feedGrewName}'가 한 단계 자랐어요!`);
+  else if (ate === 0) showToast("아무도 못 먹었어요… 다음엔 꼭! 🫧");
+  else if (myFishId === null) showToast(`🐟 ${ate}마리가 냠냠! 내 물고기를 만들면 내 물고기에게 줄 수 있어요`, 3800);
+  else if (myAte === eaten.length) showToast(`⭐ 내 물고기가 ${myAte}개 다 먹었어요!`);
+  else if (myAte > 0) showToast(`⭐ 내 물고기 ${myAte}개 · 친구들도 냠냠`);
+  else if (myFishId !== null) showToast("앗, 다른 물고기들이 먼저 먹었어요 🫧");
+  else showToast(`🐟 ${ate}마리가 냠냠 먹었어요`);
 }
 
 // ---------- 내 물고기 찾기 ----------
@@ -774,11 +1005,11 @@ shareBtn.addEventListener("click", async () => {
   }
 });
 
-function showToast(message) {
+function showToast(message, ms = 2200) {
   toastEl.textContent = message;
   toastEl.classList.add("is-show");
   clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toastEl.classList.remove("is-show"), 2200);
+  showToast.timer = setTimeout(() => toastEl.classList.remove("is-show"), ms);
 }
 
 // ---------- 시작 ----------
@@ -787,5 +1018,6 @@ function showToast(message) {
   requestAnimationFrame(loop);
   await loadMyFish();
   await loadFish();
+  await loadFeedsLeft();
   if (db) setInterval(loadFish, REFRESH_MS);
 })();

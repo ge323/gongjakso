@@ -31,10 +31,10 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
 
-    <link rel="stylesheet" href="style.css?v=4" />
+    <link rel="stylesheet" href="style.css?v=7" />
     <!-- DB (Supabase) -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="script.js?v=4" defer></script>
+    <script src="script.js?v=7" defer></script>
     <script src="../visit-counter.js?v=4" defer></script>
   </head>
   <body>
@@ -60,6 +60,10 @@
           <button id="findBtn" class="find-btn" type="button" hidden>
             📍 내 물고기 찾기
           </button>
+        </div>
+        <div id="feedRow" class="feed-row" hidden>
+          <button id="feedBtn" class="feed-btn" type="button">🍞 밥 뿌리기</button>
+          <span id="feedLeft" class="feed-left"></span>
         </div>
       </section>
 
