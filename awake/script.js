@@ -12,6 +12,7 @@ const WAVE_KEY = "awake-waves";       // 오늘 받은 👋 수
 const ROOM = "awake-room";            // 실시간 채널 이름
 const HEARTBEAT_MS = 60 * 1000;       // 화면이 켜져 있는 동안 1분마다 "아직 있어요" (서버가 시간 적립)
 const REFRESH_MS = 30 * 1000;         // 30초마다 흔적(최근 24시간) 새로고침
+const HOMES_MS = 5 * 60 * 1000;       // 5분마다 사는 집 목록 새로고침
 const FALLBACK_AWAKE_MS = 3 * 60 * 1000; // 실시간 연결이 안 될 때: 3분 안에 신호가 있으면 깨어 있는 걸로
 const WAVE_COOLDOWN_MS = 3000;
 
@@ -85,6 +86,7 @@ let dbTotal = 0;               // 가장 뒤쪽 자리 번호
 let taken = new Set();         // 누가 사는 자리 (빈 집 확인용)
 let moveArm = null;            // 이사 버튼 한 번 누른 창문 (두 번 눌러야 이사)
 let recent = new Map();        // 최근 24시간 흔적: n → { c, s, v, t }
+let homes = new Map();         // 사는 집 전부 (24시간 지나도 남음): n → { c, s, h, st, t }
 let online = new Map();        // 지금 깨어 있는 사람: n → { c, s }
 let myNo = null;
 let myTotal = 0;               // 내가 지금까지 켜둔 시간(초) — 서버 기준
@@ -180,7 +182,8 @@ function ago(iso) {
   const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   if (min < 1) return "방금";
   if (min < 60) return `${min}분 전`;
-  return `${Math.floor(min / 60)}시간 전`;
+  if (min < 60 * 24) return `${Math.floor(min / 60)}시간 전`;
+  return `${Math.floor(min / 1440)}일 전`;
 }
 
 // ---------- 창문 번호 ↔ 동·호수·자리 ----------
@@ -244,6 +247,7 @@ function stateOf(n) {
     return { kind: "on", ...online.get(n), h: r.h || 0, st: r.st || 0 };
   }
   if (recent.has(n)) return { kind: "ember", ...recent.get(n) };
+  if (homes.has(n)) return { kind: "home", ...homes.get(n) };
   return { kind: "off" };
 }
 
@@ -1218,6 +1222,10 @@ function drawWindow(n) {
     tx.fillRect(x, y, WIN_W, WIN_H);
     tx.fillStyle = "rgba(255,255,255,0.35)";
     tx.fillRect(x + 1, y + 1, 3, 4);
+  } else if (st.kind === "home") {
+    // 사는 집: 오늘은 불이 꺼져 있지만 누군가 사는 창문 (아주 옅게)
+    tx.fillStyle = mix(color, offC, 0.82);
+    tx.fillRect(x, y, WIN_W, WIN_H);
   } else {
     // 흔적: 최근 24시간 안에 다녀간 창문은 희미하게
     tx.fillStyle = mix(color, offC, 0.72);
@@ -1232,7 +1240,7 @@ function drawWindow(n) {
 
   // 오래 켜둔 창문 꾸미기 (총 켜둔 시간)
   const hrs = (st.h || 0) / 3600;
-  const dim = st.kind === "on" ? 0 : 0.5;
+  const dim = st.kind === "on" ? 0 : st.kind === "home" ? 0.62 : 0.5;
   const at = (name) => GROWTH.find((g) => g.name === name).h;   // 위 GROWTH 숫자만 바꾸면 그림도 따라감
   if (hrs >= at("커튼")) {
     tx.fillStyle = mix(color, "#3b1f3a", 0.55 + dim * 0.3);
@@ -1908,6 +1916,8 @@ function openPeek(n) {
   } else if (st.kind === "ember") {
     const when = ago(st.t);
     peekState.textContent = when === "방금" ? "방금 불을 껐어요" : `${when}에 불을 껐어요`;
+  } else if (st.kind === "home" && st.t) {
+    peekState.textContent = `${ago(st.t)}에 다녀간 집이에요`;
   } else if (!isEmptyHouse(n)) {
     peekState.textContent = "오늘은 불이 꺼져 있어요";
   } else {
@@ -2100,7 +2110,10 @@ async function lightWindow() {
   renderDays();
   if (first) {
     walkIn(myNo, look.c);     // 걸어 들어가서 불 켜기 (도착하면 딸깍)
-    showToast(`${addr(myNo)}에 불을 켰어요`);
+    // 전에 와 본 사람이면: 내 창문과 기록이 그대로 있다는 걸 알려 주기
+    showToast(myTotal >= 60
+      ? `다시 왔네요! ${addr(myNo)} · 지금까지 ${dur(myTotal)}`
+      : `${addr(myNo)}에 불을 켰어요`);
     showReactBar();
   }
   sizeCanvas();
@@ -2127,6 +2140,20 @@ async function loadWindows() {
   }
   sizeCanvas();
   updateCounts();
+}
+
+// 사는 집 전부 (24시간이 지나도 꺼진 창문에 꾸미기가 남도록). 함수가 없으면 조용히 넘어감
+async function loadHomes() {
+  if (!db) return;
+  try {
+    const { data, error } = await db.rpc("awake_homes");
+    if (error || !Array.isArray(data)) return;
+    homes = new Map(data.map((w) => [Number(w.n), { c: clampInt(w.c, COLORS.length), s: clampInt(w.s, STATUS_CHIPS.length), h: Number(w.h) || 0, st: Number(w.st) || 0, t: w.t }]));
+    for (const n of homes.keys()) taken.add(n);
+    sizeCanvas();
+  } catch (e) {
+    console.warn("[awake] 사는 집 불러오기 실패", e);
+  }
 }
 
 // ---------- 실시간: 지금 깨어 있는 사람 ----------
@@ -2862,6 +2889,7 @@ function showToast(message) {
   if (!db) return;
   const ok = await lightWindow();
   await loadWindows();
+  loadHomes();
   goalsReady = true;
   loadMyDays();
   if (ok) {
@@ -2871,4 +2899,5 @@ function showToast(message) {
   }
   setInterval(() => { if (document.visibilityState === "visible") lightWindow(); }, HEARTBEAT_MS);
   setInterval(loadWindows, REFRESH_MS);
+  setInterval(loadHomes, HOMES_MS);
 })();
