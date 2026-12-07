@@ -31,10 +31,10 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
 
-    <link rel="stylesheet" href="style.css?v=7" />
+    <link rel="stylesheet" href="style.css?v=8" />
     <!-- DB (Supabase) -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="script.js?v=7" defer></script>
+    <script src="script.js?v=8" defer></script>
     <script src="../visit-counter.js?v=4" defer></script>
   </head>
   <body>
@@ -81,6 +81,9 @@
         <button id="openEditor" class="btn btn-main" type="button">
           🐟 내 물고기 만들기
         </button>
+        <p id="lostHint" class="lost-hint" hidden>
+          전에 만든 물고기가 안 보이나요?<br />처음 만든 앱(브라우저)으로 들어와 주세요
+        </p>
         <button id="shareBtn" class="btn btn-sub" type="button" hidden>
           📋 내 물고기 자랑하기
         </button>

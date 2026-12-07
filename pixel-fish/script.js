@@ -977,6 +977,7 @@ saveBtn.addEventListener("click", async () => {
   await loadFish();
 
   editorEl.hidden = true;
+  $("lostHint").hidden = true;
   openBtn.textContent = "🎨 내 물고기 다시 꾸미기";
   shareBtn.hidden = false;
   document.querySelector(".tank-wrap").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1017,6 +1018,7 @@ function showToast(message, ms = 2200) {
   renderOptions();
   requestAnimationFrame(loop);
   await loadMyFish();
+  $("lostHint").hidden = !db || myFishId !== null; // 내 물고기가 없을 때만 안내
   await loadFish();
   await loadFeedsLeft();
   if (db) setInterval(loadFish, REFRESH_MS);

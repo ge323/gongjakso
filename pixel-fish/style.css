@@ -264,6 +264,15 @@ body {
   color: var(--text);
 }
 
+/* 다른 앱으로 들어와 내 물고기를 못 찾을 때 안내 */
+.lost-hint {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
 /* 꾸미기 */
 .editor {
   background: var(--card);
