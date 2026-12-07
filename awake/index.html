@@ -18,11 +18,11 @@
 
   <!-- 글꼴: Pretendard (윈도우에서도 또렷하게) -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=18">
   <!-- DB (Supabase) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="sound.js?v=3" defer></script>
-  <script src="script.js?v=26" defer></script>
+  <script src="script.js?v=27" defer></script>
   <script src="../visit-counter.js?v=4" defer></script>
 </head>
 <body>
@@ -70,6 +70,7 @@
           <button class="react-btn" type="button" data-k="4" aria-label="반짝">✨</button>
           <button id="cheerBtn" class="react-cheer" type="button" aria-expanded="false">💬 응원</button>
         </div>
+        <button id="thanksBtn" class="thanks-btn" type="button" hidden></button>
         <div id="cheerSheet" class="cheer-sheet" hidden></div>
         <p id="cheerCount" class="react-count"></p>
       </div>

@@ -1045,6 +1045,7 @@ function checkGoals() {
     const g = TOWN_GOALS.find((t) => t.name === n);
     showToast(`다 같이 켠 불로 ${g.icon} ${g.name}${/[가-힣]$/.test(g.name) && (g.name.charCodeAt(g.name.length - 1) - 0xac00) % 28 ? "이" : "가"} 생겼어요!`);
     sparkleAt(n);
+    setMoment("goal", true);
     celebrate(40);   // 🎆 다 같이 만든 순간 축하 불꽃
     if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
     saveGoalsSeen(done);
@@ -2207,6 +2208,7 @@ function joinRoom() {
       const from = Number((payload || {}).from);
       if (!Number.isInteger(from) || from === myNo) return;
       addNightStar();
+      setMoment("star", true);
       showToast(nightLevel() > 0
         ? `${addr(from)}에서 30분 집중해서 하늘에 별이 떴어요`
         : `${addr(from)}에서 30분 집중해서 오늘 밤 별이 하나 늘었어요`);
@@ -2386,7 +2388,34 @@ const CHEERS = [
   "물 한 잔 마셔요", "스트레칭 한 번", "눈 좀 쉬어요",
   "잘 자요", "좋은 꿈 꿔요", "내일 또 봐요",
   "야식 땡긴다", "오늘 하늘 예쁘다",
+  // 15~ : 그 순간에만 나타나는 "지금" 문구
+  "하늘에 별!!", "축하해요", "나도 띄울래요",
+  "불꽃 봤어요?!", "예쁘다",
+  "방금 그거 봤어요?", "나만 본 거 아니죠",
+  "소원 빌었어요",
+  "아침이다", "밤새 수고했어요",
+  "우리가 만들었다", "다들 고마워요",
+  // 27 : 받은 응원에 답하기
+  "고마워요",
 ];
+const BASE_CHEERS = 15;          // 평소 목록 (서버가 아는 번호 0~14)
+const THANKS_K = 100 + 27;       // "고마워요" 답장
+// 🌟 그 순간에만 맨 위에 뜨는 "지금" 칸 (3분 동안)
+const MOMENT_CHEERS = {
+  star: [15, 16, 17],
+  fireworks: [18, 19],
+  ufo: [20, 21],
+  meteor: [22],
+  sunrise: [23, 24],
+  goal: [25, 26],
+};
+const MOMENT_MS = 3 * 60 * 1000;
+let momentKey = null;
+let momentUntil = 0;
+// 받은 응원에 답하기 (10초 동안 버튼)
+const THANKS_MS = 10 * 1000;
+let thanksTo = null;
+let thanksTimer = null;
 const CHEER_GROUPS = [
   ["같이 있어요", [0, 1, 2]],
   ["응원", [3, 4, 5, 6]],
@@ -2419,12 +2448,56 @@ function updateCheerCount() {
 }
 
 function buildCheerSheet() {
-  $("cheerSheet").innerHTML = CHEER_GROUPS.map(([label, ids]) =>
+  const groups = momentKey ? [["지금", MOMENT_CHEERS[momentKey]], ...CHEER_GROUPS] : CHEER_GROUPS;
+  $("cheerSheet").innerHTML = groups.map(([label, ids]) =>
     `<div class="cheer-group"><p class="cheer-group-label">${label}</p><div class="chips">` +
     ids.map((i) => `<button class="chip" type="button" data-k="${100 + i}">${CHEERS[i]}</button>`).join("") +
     "</div></div>").join("");
+  const first = $("cheerSheet").querySelector(".cheer-group");
+  if (first && momentKey) first.classList.add("is-now");
 }
 buildCheerSheet();
+
+// "지금" 칸 켜기. force가 아니면 다른 순간이 진행 중일 때 덮어쓰지 않음 (같은 순간이면 시간만 연장)
+function setMoment(key, force) {
+  if (!MOMENT_CHEERS[key]) return;
+  const active = momentKey && Date.now() < momentUntil;
+  if (active && momentKey !== key && !force) return;
+  const changed = momentKey !== key;
+  momentKey = key;
+  momentUntil = Date.now() + MOMENT_MS;
+  $("cheerBtn").classList.add("is-moment");
+  if (changed) buildCheerSheet();
+}
+
+function expireMoment() {
+  if (!momentKey || Date.now() < momentUntil) return;
+  momentKey = null;
+  $("cheerBtn").classList.remove("is-moment");
+  buildCheerSheet();
+}
+
+// 받은 응원에 "고마워요" 버튼 (10초)
+function offerThanks(from) {
+  thanksTo = from;
+  const b = $("thanksBtn");
+  b.textContent = `🙏 ${addr(from)}에 고마워요`;
+  b.hidden = false;
+  clearTimeout(thanksTimer);
+  thanksTimer = setTimeout(hideThanks, THANKS_MS);
+}
+
+function hideThanks() {
+  thanksTo = null;
+  $("thanksBtn").hidden = true;
+}
+
+$("thanksBtn").addEventListener("click", () => {
+  if (!thanksTo) return;
+  const to = thanksTo;
+  hideThanks();
+  sendReact(THANKS_K, to);
+});
 
 $("cheerBtn").addEventListener("click", () => {
   const sheet = $("cheerSheet");
@@ -2445,7 +2518,7 @@ function validKind(k) {
   return Number.isInteger(k) && ((k >= 0 && k < REACTS.length) || (k >= 100 && k < 100 + CHEERS.length));
 }
 
-async function sendReact(k) {
+async function sendReact(k, to) {
   if (!myNo || !validKind(k)) return;
   const now = Date.now();
   if (now - lastReactAt < REACT_COOLDOWN_MS) {
@@ -2453,27 +2526,38 @@ async function sendReact(k) {
     return;
   }
   lastReactAt = now;
-  showReact(myNo, k);
+  showReact(myNo, k, to);
   cheersToday++;
   updateCheerCount();
-  if (channel && connected) channel.send({ type: "broadcast", event: "react", payload: { from: myNo, k } });
+  const payload = { from: myNo, k };
+  if (Number.isInteger(to)) payload.to = to;
+  if (channel && connected) channel.send({ type: "broadcast", event: "react", payload });
   if (db) {
-    const { data, error } = await db.rpc("send_cheer", { p_player_id: getPlayerId(), p_kind: k }).single();
+    // 서버는 "오늘 오간 응원 수"만 세므로, 새 문구(15번~)는 서버가 아는 번호로 보내 개수만 올림
+    const serverK = k >= 100 + BASE_CHEERS ? 100 : k;
+    const { data, error } = await db.rpc("send_cheer", { p_player_id: getPlayerId(), p_kind: serverK }).single();
     if (!error && data) cheersToday = Math.max(cheersToday, Number(data.cheers_today) || 0);
     updateCheerCount();
   }
 }
 
-function onReact({ from, k }) {
+function onReact({ from, k, to }) {
   from = Number(from);
   k = Number(k);
+  to = to === undefined ? null : Number(to);
   if (!Number.isInteger(from) || from === myNo || !validKind(k)) return;
-  showReact(from, k);
+  showReact(from, k, Number.isInteger(to) ? to : null);
   cheersToday++;
   updateCheerCount();
+  if (k === THANKS_K && to === myNo) showToast(`${addr(from)}에서 고마워했어요 💛`);
+  // 평소 응원 문구를 받으면 10초 동안 답하기 버튼
+  else if (k >= 100 && k < 100 + BASE_CHEERS && myNo) offerThanks(from);
 }
 
-function showReact(n, k) {
+function showReact(n, k, to) {
+  if (k === THANKS_K && Number.isInteger(to)) {
+    floaters.push({ n: to, e: "💛", start: frame, dx: (Math.random() - 0.5) * 10 });
+  }
   if (k < 100) {
     floaters.push({ n, e: REACTS[k], start: frame, dx: (Math.random() - 0.5) * 10 });
     if (floaters.length > 60) floaters.shift();
@@ -2610,6 +2694,7 @@ $("focusStop").addEventListener("click", async () => {
 
 function onSessionDone(goal) {
   addNightStar();
+  setMoment("star", true);
   if (channel && connected) channel.send({ type: "broadcast", event: "star", payload: { from: myNo } });
   showToast(nightLevel() > 0
     ? "⭐ 집중 성공! 모두의 밤하늘에 별을 하나 띄웠어요"
@@ -2707,6 +2792,7 @@ function isMeteorTime() {
 
 function checkMoments() {
   if (!myNo) return;   // 불을 켠 뒤부터
+  expireMoment();
   const { min, doy } = skyClock();
   const hour = Math.floor(min / 60) % 24;
   // 정각 파도 (매 정각 첫 1분 동안 한 번)
@@ -2724,14 +2810,15 @@ function checkMoments() {
     } catch (e) {}
     showToast(text);
   };
-  if (isMeteorTime()) once("meteor", "새벽 3시, 별똥별이 쏟아지고 있어요");
+  if (isMeteorTime()) { once("meteor", "새벽 3시, 별똥별이 쏟아지고 있어요"); setMoment("meteor"); }
+  if (fireworksOn()) setMoment("fireworks");
   const em = dayMin(evNow());
   if (phaseIn(em, 21 * 60, 1) >= 0) once("fw21", "밤 9시 · 단지에 불꽃놀이가 시작됐어요 🎆");
   if (phaseIn(em, 0, 1) >= 0) once("fw0", "자정 · 오늘도 수고했어요 🎆");
   const u = ufoNow();
-  if (u && u.p > 0.25 && u.p < 0.7 && !EVENT_PARAM && skyNow().stars > 0.3) once("ufo", "🛸 방금… 지붕 위에 뭔가 있었어요?");
+  if (u && u.p > 0.25 && u.p < 0.7 && !EVENT_PARAM && skyNow().stars > 0.3) { once("ufo", "🛸 방금… 지붕 위에 뭔가 있었어요?"); setMoment("ufo"); }
   const { rise } = sunTimes(doy);
-  if (Math.abs(min - rise) < 5) once("sunrise", "해가 떠요. 밤새 불 켜 둔 사람들, 수고했어요");
+  if (Math.abs(min - rise) < 5) { once("sunrise", "해가 떠요. 밤새 불 켜 둔 사람들, 수고했어요"); setMoment("sunrise"); }
 }
 
 // ---------- 🖼️ 오늘 기록 카드 (1080×1920, 인스타 스토리 크기) ----------
