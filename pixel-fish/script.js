@@ -290,7 +290,7 @@ function drawLabel(text, cx, top, mine) {
 function drawBubble(s) {
   const { w, h } = fishSize(s.data.shape, pOf(s.data));
   const mine = s.data.id === myFishId;
-  const name = (mine ? "⭐ " : "") + s.data.name + (s.data.meals > 0 ? ` · 🍞${s.data.meals}` : "");
+  const name = (mine ? "⭐ " : "") + s.data.name + ` · 🍞${s.data.meals || 0}`;
   const msg = s.data.message || "…(말없이 헤엄치는 중)";
 
   tx.textAlign = "left";
