@@ -554,12 +554,12 @@ gl3.addEventListener('pointermove',e=>{
   pt.x=x;pt.y=y;const ml=Math.hypot(dx,dy);pt.mv+=ml/120;
   if(pt.mode==='orbit'){ST3.az-=dx*.008;ST3.el=Math.max(.22,Math.min(1.3,ST3.el+dy*.006))}
   else if(pt.mode==='grab'||pt.mode==='pull'){
-    if(ST3.press>.15&&pt.mode==='grab')return; // 꾸욱 누르는 중엔 살짝 흔들려도 그대로
     const r=ray(x,y),n=pt.pn,den=dot(r.d,n);if(Math.abs(den)<1e-5)return;
     const t=dot(sub(pt.p0,r.o),n)/den,F=[r.o[0]+r.d[0]*t,r.o[1]+r.d[1]*t,r.o[2]+r.d[2]*t];
     let dl=sub(F,pt.prev);pt.prev=F;
     const lim=L3.r*.25,len=Math.hypot(dl[0],dl[1],dl[2]);if(len>lim)dl=dl.map(v=>v*lim/len);
-    grabMove(pt,dl,Math.min(len,lim),pt.mode==='pull');
+    if(pt.mode==='grab'&&ST3.press>.1){if(len>L3.r*.004)plow(pt,dl,Math.min(len,lim))}
+    else grabMove(pt,dl,Math.min(len,lim),pt.mode==='pull');
   }
   else if(pt.mode==='roll')rollMove(dx,dy,ml);
 });
@@ -571,7 +571,7 @@ function up3(e){
   }
 }
 gl3.addEventListener('pointerup',up3);gl3.addEventListener('pointercancel',up3);
-const TOOLHINT={grab:['꾸욱 누르면 납작하게 바닥에 붙고, 끌면 그 자리만 밀려요','빈 곳을 끌면 화면이 돌아가요'],
+const TOOLHINT={grab:['꾸욱 누르면 쑥 파이고, 누른 채로 밀면 그 방향으로 밀려요','빈 곳을 끌면 화면이 돌아가요'],
   pull:['끌면 그 부분만 쭉 빠져요','귀, 코, 팔다리를 만들어 봐요'],
   roll:['위아래로 굴리면 옆으로 길쭉, 좌우로 굴리면 세로로 길쭉','빙글빙글 돌리면 동그래져요']};
 function setHint3(t){const h=TOOLHINT[t];$('#hint3').innerHTML=h[0]+'<small>'+h[1]+'</small>';hint3n=0}
@@ -593,6 +593,26 @@ function grabMove(pt,dl,len,narrow){
     knead(narrow?.2:.16,.008/steps,.1/steps);
   }
   addK(len*.006);ST3.relax=.6;
+}
+/* 꾸욱 누른 채로 밀기: 손가락 앞 반죽이 미는 방향으로 밀려 쌓이고, 지나간 자리는 고랑 */
+function plow(pt,dl,len){
+  const r=ray(pt.x,pt.y),h=hit(r.o,r.d);if(!h)return;
+  const P=L3.P,sf=.45+.55*soft(),rb=Math.max(.25,L3.r*.36),sg2=2*(rb*.5)**2,rb2=rb*rb*2.4;
+  const steps=Math.max(1,Math.ceil(len/(L3.r*.03))),sx=dl[0]/steps,sy=dl[1]/steps,sz=dl[2]/steps,ln=Math.hypot(dl[0],dl[1],dl[2])||1,ux=dl[0]/ln,uy=dl[1]/ln,uz=dl[2]/ln;
+  let cx=h[0],cy=h[1],cz=h[2];
+  for(let st=0;st<steps;st++){
+    AN=0;
+    for(let i=0;i<L3.n;i++){
+      const k=i*3,dx=P[k]-cx,dy=P[k+1]-cy,dz=P[k+2]-cz,d2=dx*dx+dy*dy+dz*dz;if(d2>rb2)continue;
+      const ahead=dx*ux+dy*uy+dz*uz,w=Math.exp(-d2/sg2)*(ahead>-rb*.2?1:.35)*sf;
+      P[k]+=sx*w*1.15;P[k+1]+=sy*w*1.15;P[k+2]+=sz*w*1.15;
+      if(ahead<0){const g=w*.5*len/steps;P[k]+=r.d[0]*g;P[k+1]+=r.d[1]*g;P[k+2]+=r.d[2]*g}
+      AF[AN]=i;AW[AN]=w;AN++;
+    }
+    cx+=sx;cy+=sy;cz+=sz;
+    knead(.12,.006/steps,.12/steps);
+  }
+  addK(len*.008);ST3.relax=.4;asmr(Math.min(1,.4+len/(L3.r*.05)));
 }
 function squeeze(a,s){
   const P=L3.P,c=centroid(P);
@@ -668,23 +688,30 @@ function update3(dt){
   let holding=false;
   if(pt&&pt.mode==='grab'){
     const mv=pt.mv;pt.mv*=.8;
-    if(performance.now()-pt.t0>140&&(mv<.08||ST3.press>.15)){
+    if(performance.now()-pt.t0>70&&(mv<.1||ST3.press>.1)){
       const r=ray(pt.x,pt.y),h=hit(r.o,r.d);
       if(h){
         holding=true;
         ST3.press=Math.min(1,ST3.press+dt*1.1);ST3.pv=0;
-        gather(h,Math.max(.35,L3.r*.5));for(let a=0;a<AN;a++)AW[a]=Math.sqrt(AW[a])*AW[a];
-        const depth=(.18+.3*ST3.press)*L3.r*dt*sf,el=.05*L3.r*sf;
-        for(let a=0;a<AN;a++){
-          const k=AF[a]*3,w=AW[a];
-          P[k]+=r.d[0]*w*depth;P[k+1]+=r.d[1]*w*depth;P[k+2]+=r.d[2]*w*depth;
-          O[k]+=(r.d[0]*w*el-O[k])*.3;O[k+1]+=(r.d[1]*w*el-O[k+1])*.3;O[k+2]+=(r.d[2]*w*el-O[k+2])*.3;
-          V[k]*=.5;V[k+1]*=.5;V[k+2]*=.5;
+        // 손가락 자리만 쑥 파이고, 밀려난 반죽은 둘레에 볼록하게
+        const rb=Math.max(.22,L3.r*.3),rb2=rb*rb,sg2=2*(rb*.5)**2,ring=rb*2.3,ring2=ring*ring;
+        const depth=(.9+1.3*ST3.press)*L3.r*dt*(.35+.65*sf),el=.04*L3.r*sf,cc=L3.c||centroid(P),Nm=L3.Nm;
+        const minD=L3.r*.22;AN=0;
+        for(let i=0;i<n;i++){
+          const k=i*3,dx=P[k]-h[0],dy=P[k+1]-h[1],dz=P[k+2]-h[2],d2=dx*dx+dy*dy+dz*dz;
+          if(d2<rb2*2.2){
+            const w=Math.exp(-d2/sg2);
+            const cx=P[k]-cc[0],cy=P[k+1]-cc[1],cz=P[k+2]-cc[2];
+            if(cx*cx+cy*cy+cz*cz>minD*minD){P[k]+=r.d[0]*w*depth;P[k+1]+=r.d[1]*w*depth;P[k+2]+=r.d[2]*w*depth}
+            O[k]+=(r.d[0]*w*el-O[k])*.3;O[k+1]+=(r.d[1]*w*el-O[k+1])*.3;O[k+2]+=(r.d[2]*w*el-O[k+2])*.3;
+            V[k]*=.5;V[k+1]*=.5;V[k+2]*=.5;AF[AN]=i;AW[AN]=w;AN++;
+          }else if(d2<ring2){
+            const d=Math.sqrt(d2),t=(d-rb*1.2)/(ring-rb*1.2),b=t>0&&t<1?Math.sin(t*Math.PI):0;
+            if(b>0){const nx=Nm[k],ny=Nm[k+1],nz=Nm[k+2],nl=Math.hypot(nx,ny,nz)||1,amt=depth*.42*b;
+              P[k]+=nx/nl*amt;P[k+1]+=Math.max(0,ny/nl)*amt+(ny<0?0:0);P[k+2]+=nz/nl*amt;AF[AN]=i;AW[AN]=b*.4;AN++}
+          }
         }
-        let topY=0;for(let i=1;i<n*3;i+=3)if(P[i]>topY)topY=P[i];
-        const fl2=topY>L3.r*.45?.55*dt*sf*ST3.press:0,cc=centroid(P);
-        for(let i=0;i<n*3;i+=3){P[i+1]*=1-fl2;P[i]=cc[0]+(P[i]-cc[0])*(1+fl2*.5);P[i+2]=cc[2]+(P[i+2]-cc[2])*(1+fl2*.5)}
-        knead(.08,.004,.06);addK(dt*.006);asmr(.2+ST3.press*.35);ST3.relax=.6;
+        knead(.05,.004,.05);addK(dt*.006);asmr(.2+ST3.press*.35);ST3.relax=.25;
       }else snd('',0);
     }else asmr(Math.min(1,mv*3));
   }else if(pt&&pt.mode==='pull'){asmr(Math.min(1,pt.mv*3));pt.mv*=.8}
@@ -708,7 +735,7 @@ function update3(dt){
   for(let i=0;i<n*3;i++){V[i]+=(-ks*O[i]-cd*V[i])*dt;O[i]+=V[i]*dt}
   // 부피 유지
   const c=centroid(P),vol=volume(P);
-  if(vol>0){const s=1+(Math.cbrt(L3.V0/vol)-1)*.5;for(let i=0;i<n*3;i+=3){P[i]=c[0]+(P[i]-c[0])*s;P[i+1]=c[1]+(P[i+1]-c[1])*s;P[i+2]=c[2]+(P[i+2]-c[2])*s}}
+  if(vol>0){const s=1+(Math.cbrt(L3.V0/vol)-1)*(holding?.01:.06);for(let i=0;i<n*3;i+=3){P[i]=c[0]+(P[i]-c[0])*s;P[i+1]=c[1]+(P[i+1]-c[1])*s;P[i+2]=c[2]+(P[i+2]-c[2])*s}}
   // 바닥에 놓기 + 무게로 바닥 납작
   let my=1e9;for(let i=1;i<n*3;i+=3)if(P[i]<my)my=P[i];
   const off=Math.hypot(c[0],c[2]),pull=off>7?(off-7)/off*Math.min(1,dt*4):0,fh=L3.r*(.07+.1*sf),cx=c[0]*pull,cz=c[2]*pull;L3.c=c;
@@ -727,7 +754,6 @@ function update3(dt){
   // 그릴 위치 + 법선
   const R=L3.R,Nm=L3.Nm,I=ICO.idx;
   for(let i=0;i<n*3;i++)R[i]=P[i]+O[i];
-  if(ST3.press){const sq=ST3.press*sf,sy=1-.04*sq,sx=1+.02*sq,c0=L3.c;for(let i=0;i<n*3;i+=3){R[i]=c0[0]+(R[i]-c0[0])*sx;R[i+1]*=sy;R[i+2]=c0[2]+(R[i+2]-c0[2])*sx}}
   for(let i=1;i<n*3;i+=3){R[i]=Math.max(0,R[i]-fh)+ST3.offY}
   Nm.fill(0);
   for(let f=0;f<I.length;f+=3){
@@ -893,17 +919,81 @@ function enter3(){
     if(!L3){L3=createLump(take);ST3.offY=L3.r*2.6;ST3.vy=0;ST3.fit=L3.r}
     else{growLump(take);ST3.offY=L3.r*.6;ST3.vy=0}
   }
+  open3();
+}
+function open3(){
+  if(!gl)initGL();resize3();
   mode3=true;ptr=null;snd('',0);
-  const v=$('#v3');v.hidden=false;requestAnimationFrame(()=>v.classList.add('on'));
+  const v=$('#v3');v.hidden=false;requestAnimationFrame(()=>v.classList.add('on'));dirty=true;
 }
 function leave3(){
-  mode3=false;ST3.ptr=null;snd('',0);const v=$('#v3');v.classList.remove('on');setTimeout(()=>{if(!mode3)v.hidden=true},350);
+  mode3=false;dirty=true;ST3.ptr=null;snd('',0);const v=$('#v3');v.classList.remove('on');setTimeout(()=>{if(!mode3)v.hidden=true},350);
 }
 $('#lift').addEventListener('click',()=>{audio();enter3()});
 $('#back').addEventListener('click',leave3);
 addEventListener('resize',()=>{if(mode3)resize3()});
 
 addEventListener("resize",resize);
-resize();ui();
+/* ---------- 자동 저장 ---------- */
+const SKEY='eraser-crumb-save-v1';let dirty=false,inkDirty=true,inkURL='',saveT=0;
+const enc=f=>{const u=new Uint8Array(f.buffer,f.byteOffset,f.byteLength);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
+const dec=str=>{const b=atob(str),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return new Float32Array(u.buffer)};
+function save(){
+  try{
+    if(inkDirty){inkURL=gr.toDataURL('image/png');inkDirty=false}
+    const d={v:1,pw:paper.w,GW,GH,img:inkURL,grid:enc(grid),ink,stage,eIdx,mode3,
+      P:P.map(p=>[+(p.x-paper.x).toFixed(1),+(p.y-paper.y).toFixed(1),+p.a.toFixed(2),+p.l.toFixed(2),p.col.map(v=>v|0),p.tg.map(v=>v|0),p.st?1:0]),
+      L:L3?{N:L3.N,k:L3.k,V0:L3.V0,P:enc(L3.P),C:enc(L3.C),T:enc(L3.TG)}:null,cam:[ST3.az,ST3.el]};
+    localStorage.setItem(SKEY,JSON.stringify(d));dirty=false;
+  }catch(e){}
+}
+function restore(){
+  let d;try{d=JSON.parse(localStorage.getItem(SKEY)||'null')}catch(e){return}
+  if(!d||d.v!==1)return;
+  try{
+    const k=paper.w/d.pw;
+    if(d.grid){const og=dec(d.grid);for(let j=0;j<GH;j++)for(let i=0;i<GW;i++)grid[j*GW+i]=og[Math.min(d.GH-1,Math.floor(j*d.GH/GH))*d.GW+Math.min(d.GW-1,Math.floor(i*d.GW/GW))]||0}
+    if(d.img){const im=new Image();im.onload=()=>{gctx.drawImage(im,0,0,paper.w,paper.h);inkURL=d.img;inkDirty=false};im.src=d.img}
+    ink=d.ink||0;stage=d.stage||0;
+    if(typeof d.eIdx==='number'){eIdx=d.eIdx;document.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',+c.dataset.i===eIdx))}
+    for(const[x,y,a,l,col,tg,st]of d.P||[]){const px=paper.x+x*k,py=paper.y+y*k;const p={x:px,y:py,px,py,a,l,col,tg,st:!!st,k:false,near:false,touch:false,dirty:true};setCs(p);P.push(p);if(st)stuck++}
+    if(d.L){
+      const n=ICO.n,L={n,N:d.L.N,k:d.L.k,V0:d.L.V0,r:1,P:dec(d.L.P),O:new Float32Array(n*3),V:new Float32Array(n*3),C:dec(d.L.C),TG:dec(d.L.T),R:new Float32Array(n*3),Nm:new Float32Array(n*3)};
+      if(L.P.length===n*3){L.r=Math.cbrt(3*L.V0/(4*Math.PI));L3=L;ST3.fit=0;if(d.cam){ST3.az=d.cam[0];ST3.el=d.cam[1]}if(d.mode3)open3()}
+    }
+  }catch(e){}
+}
+function markDirty(){dirty=true}
+for(const el of[cv,gl3])el.addEventListener('pointerup',markDirty);
+cv.addEventListener('pointermove',()=>{if(ptr&&ptr.mode!=='push'&&ptr.mode!=='grab')inkDirty=true});
+['newp','clr'].forEach(id=>$('#'+id).addEventListener('click',()=>{inkDirty=true;dirty=true}));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+addEventListener('pagehide',save);
+setInterval(()=>{if(dirty)save()},4000);
+
+/* ---------- 전체 화면 ---------- */
+const docEl=document.documentElement;
+const canFS=!!(docEl.requestFullscreen||docEl.webkitRequestFullscreen)&&(document.fullscreenEnabled||document.webkitFullscreenEnabled);
+const isFS=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
+function fsHelp(){
+  const ua=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1),inapp=/KAKAOTALK|Instagram|FBAN|FBAV|Line\/|NAVER|DaumApps/i.test(ua);
+  let h;
+  if(inapp)h='<p>지금은 앱 안의 브라우저라 전체 화면이 안 돼요.</p><ol><li>오른쪽 위(또는 아래) <b style="display:inline;font:inherit">⋯</b> 메뉴</li><li>"다른 브라우저로 열기"(Safari·Chrome)</li><li>'+(ios?'공유 버튼 → "홈 화면에 추가"':'메뉴 → "홈 화면에 추가"')+'</li></ol><p>홈 화면 아이콘으로 열면 주소창 없이 꽉 찬 화면이 되고, 옆으로 밀어도 안 나가져요.</p>';
+  else if(ios)h='<p>아이폰은 이렇게 하면 전체 화면이 돼요.</p><ol><li>아래쪽 공유 버튼</li><li>"홈 화면에 추가"</li><li>홈 화면의 "지우개 똥" 아이콘으로 열기</li></ol><p>주소창 없이 꽉 찬 화면이 되고, 옆으로 밀어도 안 나가져요.</p>';
+  else h='<p>이 브라우저에서는 전체 화면을 켤 수 없어요. 메뉴의 "홈 화면에 추가"로 앱처럼 열어 보세요.</p>';
+  $('#fsmsg').innerHTML=h;$('#fsh').hidden=false;
+}
+async function toggleFS(){
+  try{
+    if(isFS()){await (document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
+    if(!canFS)throw 0;
+    const r=(docEl.requestFullscreen||docEl.webkitRequestFullscreen).call(docEl,{navigationUI:'hide'});if(r&&r.then)await r;
+  }catch(e){fsHelp()}
+}
+document.querySelectorAll('.fsb').forEach(b=>b.addEventListener('click',toggleFS));
+$('#fsok').addEventListener('click',()=>{$('#fsh').hidden=true});
+['fullscreenchange','webkitfullscreenchange'].forEach(ev=>document.addEventListener(ev,()=>setTimeout(()=>{resize();if(mode3)resize3()},120)));
+
+resize();restore();ui();
 requestAnimationFrame(loop);
 }
