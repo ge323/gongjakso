@@ -9,7 +9,7 @@ const ERASERS=[
   {n:'하늘',c:[138,192,232]},{n:'연두',c:[172,212,124]}];
 const GRAPH=[56,56,64],GREY_DARK=[64,64,70],GREY_LIGHT=[186,186,189];
 const R=3.2,MIN=R*1.9,BOND=R*2.8,BOND2=BOND*BOND,PULL=.09;
-const FR=20,GR=30,MAXP=1400,UNIT=1.8,RUB=.03,CELL=4,CS=Math.ceil(BOND);
+const FR=28,GR=30,MAXP=1400,UNIT=1.8,RUB=.03,CELL=4,CS=Math.ceil(BOND);
 const EA=-0.4,EW=30,EH=18,ER=14;
 
 let W=0,H=0,DPR=1,topY=50,botY=600;
@@ -117,16 +117,20 @@ function erase(x0,y0,x1,y1){
 function setCs(p){
   p.cs=rgb(p.col);p.hs=rgb(p.col.map(v=>v+28),1,.22);p.dirty=false;
 }
+function crumbShape(){
+  const u=Math.random();
+  return{l:2.5+u*u*u*15+Math.random()*3,w:1.1+Math.random()*1.3,b:(Math.random()-.5)*.9};
+}
 function spawn(x,y,ux,uy,gs){
   if(P.length>=MAXP){full=true;return}
   const a=(Math.random()-.5)*EW,b=(Math.random()-.5)*EH,c=Math.cos(EA),s=Math.sin(EA);
   const px=x+a*c-b*s,py=y+a*s+b*c;
-  const sp=.6+Math.random()*1.6,side=(Math.random()-.5)*2.4;
+  const sp=.4+Math.random()*1.0,side=(Math.random()-.5)*1.6;
   const vx=-ux*sp-uy*side,vy=-uy*sp+ux*side;
   const base=ERASERS[eIdx].c,t=(.04+Math.random()*.1)+gs*(.08+Math.random()*.2),j=(Math.random()-.5)*14;
   const col=base.map((v,i)=>Math.max(0,Math.min(255,v+(GRAPH[i]-v)*t+j)));
   const tg=(eIdx===1?GREY_DARK:GREY_LIGHT).map(v=>v+j*.5);
-  const p={x:px,y:py,px:px-vx,py:py-vy,a:Math.random()*Math.PI,l:R*(1.1+Math.random()*1.5),col,tg,st:false,k:false,near:false,touch:false,dirty:true};
+  const p={x:px,y:py,px:px-vx,py:py-vy,a:Math.random()*Math.PI,...crumbShape(),col,tg,st:false,k:false,near:false,touch:false,dirty:true};
   setCs(p);P.push(p);
 }
 
@@ -214,7 +218,12 @@ function step(){
     solve();
     if(ptr&&ptr.mode==='grab')pin();
   }
-  if(ptr&&ptr.mode==='push')push(ptr.x,ptr.y,FR,2);
+  if(ptr&&ptr.mode==='push'){
+    push(ptr.x,ptr.y,FR,2);
+    // 손가락 주변 낱알이 손가락 쪽으로 모여듦 (꾹 누르고 있거나 쓸 때)
+    const AR=80;
+    near(ptr.x,ptr.y,AR,p=>{if(p.st)return;const dx=ptr.x-p.x,dy=ptr.y-p.y,d=Math.hypot(dx,dy);if(d>AR||d<FR*.5)return;const f=(1-d/AR)*1.8/d;p.x+=dx*f;p.y+=dy*f;p.carry=true});
+  }
   const yMin=topY+R,yMax=botY-R;
   for(const p of P){
     if(!p.st&&p.carry&&p.ts)stick(p);
@@ -257,15 +266,20 @@ function render(){
   ctx.fillStyle='rgba(30,18,8,.24)';ctx.beginPath();
   for(const p of P)if(p.st){ctx.moveTo(p.x+1.2+R*1.75,p.y+2.2);ctx.arc(p.x+1.2,p.y+2.2,R*1.75,0,6.2832)}
   ctx.fill();
-  ctx.strokeStyle='rgba(30,18,8,.22)';ctx.lineCap='round';ctx.lineWidth=R*1.3;ctx.beginPath();
-  for(const p of P)if(!p.st){const c=Math.cos(p.a)*p.l/2,s=Math.sin(p.a)*p.l/2;ctx.moveTo(p.x-c+.8,p.y-s+1.4);ctx.lineTo(p.x+c+.8,p.y+s+1.4)}
-  ctx.stroke();
-  // 낱알
-  ctx.lineWidth=R*1.25;
+  // 낱알: 가늘게 말린 지우개 가루 (그림자 → 몸통 → 윗면 빛)
+  ctx.lineCap='round';
+  const crumbPath=(p,ox,oy)=>{
+    const c=Math.cos(p.a)*p.l/2,s=Math.sin(p.a)*p.l/2,bx=-s*p.b,by=c*p.b;
+    ctx.moveTo(p.x-c+ox,p.y-s+oy);ctx.quadraticCurveTo(p.x+bx+ox,p.y+by+oy,p.x+c+ox,p.y+s+oy);
+  };
+  ctx.strokeStyle='rgba(30,18,8,.2)';
+  for(const p of P)if(!p.st){ctx.lineWidth=p.w+.6;ctx.beginPath();crumbPath(p,.6,1.1);ctx.stroke()}
   for(const p of P)if(!p.st){
     if(p.dirty)setCs(p);
-    const c=Math.cos(p.a)*p.l/2,s=Math.sin(p.a)*p.l/2;
-    ctx.strokeStyle=p.cs;ctx.beginPath();ctx.moveTo(p.x-c,p.y-s);ctx.lineTo(p.x+c,p.y+s);ctx.stroke();
+    ctx.lineWidth=p.w;ctx.strokeStyle=p.cs;ctx.beginPath();crumbPath(p,0,0);ctx.stroke();
+  }
+  for(const p of P)if(!p.st&&p.w>1.4){
+    ctx.lineWidth=p.w*.35;ctx.strokeStyle=p.hs;ctx.beginPath();crumbPath(p,-p.w*.18,-p.w*.22);ctx.stroke();
   }
   // 덩어리
   for(const p of P)if(p.st){if(p.dirty)setCs(p);ctx.fillStyle=p.cs;ctx.beginPath();ctx.arc(p.x,p.y,R*1.65,0,6.2832);ctx.fill()}
@@ -349,7 +363,7 @@ $('#clr').addEventListener('click',()=>{
 });
 
 /* ---------- 안내 ---------- */
-const HINTS=['연필로 그리거나, 지우개로 바로 문질러 보세요','이제 지우개로 박박 지워 보세요','손으로 지우개 똥을 쓸어 모아 보세요','모았으면 오른쪽 아래 "집어서 조물조물"을 눌러요'];
+const HINTS=['연필로 그리거나, 지우개로 바로 문질러 보세요','이제 지우개로 박박 지워 보세요','손으로 쓸거나 꾹 누르고 있으면 지우개 똥이 모여요','모았으면 오른쪽 아래 "집어서 조물조물"을 눌러요'];
 let shown='';
 function ui(){
   liftUI();
@@ -357,7 +371,7 @@ function ui(){
   if(stage===0&&ink>300)stage=1;
   if(stage<2&&P.length>=20)stage=2;
   if(stage===1&&P.length>=20)stage=2;
-  if(stage===2&&stuck>=25)stage=3;
+  if(stage===2&&stuck>=15)stage=3;
   if(stage===3&&L3)stage=4;
   let t=stage<4?HINTS[stage]:'';
   if(full&&P.length>=MAXP)t='책상이 지우개 똥으로 가득 찼어요';
@@ -682,7 +696,7 @@ function update3(dt){
   // 떨어뜨리기
   if(ST3.offY>0||ST3.vy){
     ST3.vy-=260*dt;ST3.offY+=ST3.vy*dt;
-    if(ST3.offY<=0){const sp=-ST3.vy;ST3.offY=0;ST3.vy=sp>25?sp*.16:0;if(sp>12){squash(sp*.0035*L3.r);thud(Math.min(1,sp/60))}}
+    if(ST3.offY<=0){const sp=-ST3.vy;ST3.offY=0;ST3.vy=sp>25?sp*.16:0;if(sp>12){squash(sp*.002*L3.r);thud(Math.min(1,sp/60))}}
   }
   // 꾸욱 누르기: 그 자리가 파이고 덩어리가 퍼짐
   let holding=false;
@@ -695,7 +709,7 @@ function update3(dt){
         ST3.press=Math.min(1,ST3.press+dt*1.1);ST3.pv=0;
         // 손가락 자리만 쑥 파이고, 밀려난 반죽은 둘레에 볼록하게
         const rb=Math.max(.22,L3.r*.3),rb2=rb*rb,sg2=2*(rb*.5)**2,ring=rb*2.3,ring2=ring*ring;
-        const depth=(.9+1.3*ST3.press)*L3.r*dt*(.35+.65*sf),el=.04*L3.r*sf,cc=L3.c||centroid(P),Nm=L3.Nm;
+        const depth=(.9+1.3*ST3.press)*L3.r*dt*(.35+.65*sf),el=0,cc=L3.c||centroid(P),Nm=L3.Nm;
         const minD=L3.r*.22;AN=0;
         for(let i=0;i<n;i++){
           const k=i*3,dx=P[k]-h[0],dy=P[k+1]-h[1],dz=P[k+2]-h[2],d2=dx*dx+dy*dy+dz*dz;
@@ -728,21 +742,21 @@ function update3(dt){
     for(let i=0;i<n;i++){const k=i*3,d=nrm([P[k]-c[0],P[k+1]-c[1],P[k+2]-c[2]]);for(let q=0;q<3;q++)P[k+q]+=(c[q]+d[q]*ra-P[k+q])*sp}
     knead(Math.min(.2,ang*.4),Math.min(.012,ang*.012),Math.min(.3,ang*.5));addK(ang*.004);ST3.relax=.3;
     if(pt&&pt.mode==='roll')asmr(Math.min(1,rl/20));
-    const dm=Math.exp(-(pt&&pt.mode==='roll'?3:5)*dt);ST3.roll[0]*=dm;ST3.roll[2]*=dm;
+    const dm=Math.exp(-(pt&&pt.mode==='roll'?5:10)*dt);ST3.roll[0]*=dm;ST3.roll[2]*=dm;
   }else ST3.roll=[0,0,0];
   // 출렁임
-  const ks=110+520*L3.k,cd=7+14*L3.k;
+  const ks=110+520*L3.k,cd=2.2*Math.sqrt(ks);
   for(let i=0;i<n*3;i++){V[i]+=(-ks*O[i]-cd*V[i])*dt;O[i]+=V[i]*dt}
   // 부피 유지
   const c=centroid(P),vol=volume(P);
-  if(vol>0){const s=1+(Math.cbrt(L3.V0/vol)-1)*(holding?.01:.06);for(let i=0;i<n*3;i+=3){P[i]=c[0]+(P[i]-c[0])*s;P[i+1]=c[1]+(P[i+1]-c[1])*s;P[i+2]=c[2]+(P[i+2]-c[2])*s}}
+  if(vol>0){const s=1+(Math.cbrt(L3.V0/vol)-1)*(pt&&pt.mode!=='orbit'?(holding?.01:.03):0);for(let i=0;i<n*3;i+=3){P[i]=c[0]+(P[i]-c[0])*s;P[i+1]=c[1]+(P[i+1]-c[1])*s;P[i+2]=c[2]+(P[i+2]-c[2])*s}}
   // 바닥에 놓기 + 무게로 바닥 납작
   let my=1e9;for(let i=1;i<n*3;i+=3)if(P[i]<my)my=P[i];
   const off=Math.hypot(c[0],c[2]),pull=off>7?(off-7)/off*Math.min(1,dt*4):0,fh=L3.r*(.07+.1*sf),cx=c[0]*pull,cz=c[2]*pull;L3.c=c;
   for(let i=0;i<n*3;i+=3){P[i]-=cx;P[i+2]-=cz;P[i+1]-=my}
   L3.r=Math.cbrt(3*L3.V0/(4*Math.PI));
   // 표면 정리 (만지는 동안 + 직후): 접힘·찢어짐 방지
-  if(ST3.relax>0){ST3.relax-=dt;relax(.5);relax(-.53)}
+  if(ST3.relax>0&&((pt&&pt.mode!=='orbit')||rl>.02)){ST3.relax-=dt;relax(.5);relax(-.53)}else if(!pt)ST3.relax=0;
   // 화면 맞춤: 손을 떼고 있을 때만 천천히
   if(!pt||pt.mode==='orbit'){
     let x0=1e9,x1=-1e9,z0=1e9,z1=-1e9,y1=0;
@@ -907,7 +921,7 @@ function liftUI(){
   const b=$('#lift'),s=stickyCount();
   b.style.bottom=(H-botY+12)+'px';
   if(L3){b.hidden=false;b.textContent=s>=10?`합쳐서 조물조물 (+${s}알)`:`내 지우개 똥 (${L3.N}알)`}
-  else if(s>=25){b.hidden=false;b.textContent=`집어서 조물조물 (${s}알)`}
+  else if(s>=15){b.hidden=false;b.textContent=`집어서 조물조물 (${s}알)`}
   else b.hidden=true;
 }
 function enter3(){
@@ -942,7 +956,7 @@ function save(){
   try{
     if(inkDirty){inkURL=gr.toDataURL('image/png');inkDirty=false}
     const d={v:1,pw:paper.w,GW,GH,img:inkURL,grid:enc(grid),ink,stage,eIdx,mode3,
-      P:P.map(p=>[+(p.x-paper.x).toFixed(1),+(p.y-paper.y).toFixed(1),+p.a.toFixed(2),+p.l.toFixed(2),p.col.map(v=>v|0),p.tg.map(v=>v|0),p.st?1:0]),
+      P:P.map(p=>[+(p.x-paper.x).toFixed(1),+(p.y-paper.y).toFixed(1),+p.a.toFixed(2),+p.l.toFixed(2),p.col.map(v=>v|0),p.tg.map(v=>v|0),p.st?1:0,+(p.w||1.8).toFixed(2),+(p.b||0).toFixed(2)]),
       L:L3?{N:L3.N,k:L3.k,V0:L3.V0,P:enc(L3.P),C:enc(L3.C),T:enc(L3.TG)}:null,cam:[ST3.az,ST3.el]};
     localStorage.setItem(SKEY,JSON.stringify(d));dirty=false;
   }catch(e){}
@@ -956,7 +970,7 @@ function restore(){
     if(d.img){const im=new Image();im.onload=()=>{gctx.drawImage(im,0,0,paper.w,paper.h);inkURL=d.img;inkDirty=false};im.src=d.img}
     ink=d.ink||0;stage=d.stage||0;
     if(typeof d.eIdx==='number'){eIdx=d.eIdx;document.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',+c.dataset.i===eIdx))}
-    for(const[x,y,a,l,col,tg,st]of d.P||[]){const px=paper.x+x*k,py=paper.y+y*k;const p={x:px,y:py,px,py,a,l,col,tg,st:!!st,k:false,near:false,touch:false,dirty:true};setCs(p);P.push(p);if(st)stuck++}
+    for(const[x,y,a,l0,col,tg,st,w0,b0]of d.P||[]){const px=paper.x+x*k,py=paper.y+y*k,sh=crumbShape();const p={x:px,y:py,px,py,a,l:w0?l0:sh.l,w:w0||sh.w,b:b0??sh.b,col,tg,st:!!st,k:false,near:false,touch:false,dirty:true};setCs(p);P.push(p);if(st)stuck++}
     if(d.L){
       const n=ICO.n,L={n,N:d.L.N,k:d.L.k,V0:d.L.V0,r:1,P:dec(d.L.P),O:new Float32Array(n*3),V:new Float32Array(n*3),C:dec(d.L.C),TG:dec(d.L.T),R:new Float32Array(n*3),Nm:new Float32Array(n*3)};
       if(L.P.length===n*3){L.r=Math.cbrt(3*L.V0/(4*Math.PI));L3=L;ST3.fit=0;if(d.cam){ST3.az=d.cam[0];ST3.el=d.cam[1]}if(d.mode3)open3()}
